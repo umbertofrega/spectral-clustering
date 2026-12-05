@@ -41,11 +41,13 @@ void knngraph(params* input){
 
         for ( int d=0; d<dim ; d++){
 
-			float diff= input->dataset[i*dim + d]- input->dataset[j*dim+d];
+			type diff= input->dataset[i*dim + d]- input->dataset[j*dim+d];
 
 			dist+=diff*diff; 
 
 		} // distanza al quadrato
+
+        dist = sqrt(dist);
 
         for( k=0; k<K; k++){
 
@@ -116,8 +118,8 @@ void affinity(params* input){
 
 		type wij= numeratore/ denominatore;  // calcolo affinità
 
-		W[i*N+k]=wij;     // il grafo deve essere simmetrico, deve essereci collegamneto tra i->j e j->i
-		W[j*N+k]=wij;
+		W[i*N+j]=wij;     // il grafo deve essere simmetrico, deve essereci collegamneto tra i->j e j->i
+		W[j*N+i]=wij;
 
         
 		}
@@ -151,8 +153,10 @@ void affinity(params* input){
 input->col_idx = malloc(nnz * sizeof(int)); // col_idx-> è un array che contiene l'indice delle colonne degli elemnti salvati in Val
 input->val = malloc(nnz * sizeof(type)); // array che contiene gli elementi normalizzati
 
+int pos=0;  // serve per scorrere gli array
+
 for(int i=0; i<N; i++){
-  int pos=0;  // serve per scorrere gli array
+  
 
 	for(int j=0; j<N; j++){
 
@@ -232,7 +236,7 @@ void eigenvectors(params* input) {
     int c = input->c;
     int T = input->eig_iters;
 
-    type* U = input->U;
+    type* U = input->U; // matrice bidimensionale, memorizzata in un array monodimensionale 
 
     // Inizializzazione deterministica di U
     // U(i,j) = 1 se i % c == j, 0 altrimenti
@@ -281,8 +285,41 @@ void eigenvectors(params* input) {
 
     free(Z);
 }
+
+/*
+*	normalize
+*	=========
+*
+*	Normalizza ogni riga di input->U in modo che abbia norma unitaria,
+*	ottenendo (in place) la matrice Y. Una riga nulla resta nulla.
+*/
 void normalize(params* input){
-	// TODO
+
+    int righe= input->N;
+    int cols= input->c;
+
+    type* U = input->U;
+
+    for(int i=0; i<righe; i++){
+
+        type norm=0.0;
+
+        for(int j=0; j<cols; j++){
+
+            norm+= U[i*cols+j] * U[i*cols+j];  // U creato secondo la row major, calcolo cosi ||ui||
+        }
+
+        norm=sqrt(norm);
+    
+
+	    if(norm > 0.0){
+        
+            for(int j=0; j<cols; j++){
+
+                U[i*cols+j]/=norm;  
+            }
+        }
+     }
 }
 
 /*
