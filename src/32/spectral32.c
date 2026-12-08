@@ -19,7 +19,7 @@ extern void prova(params* input);
 void knngraph(params* input){
 	int n= input->n; // punti
 	int dim= input->dim;    // dimensione 
-	int K = input->k;      // numero vicini
+	int K = 8;      // numero vicini fissato
 	
 	for(int i=0; i<n ; i++){    // interiamo i punti
 
@@ -53,7 +53,7 @@ void knngraph(params* input){
 
 			if(dist < input->nn_dist[i*K+k] || dist == input->nn_dist[i*K+k] && j < input->nn_id[i*K+k]){ 
 
-				for(int l= K-1 ; l> K ; l--){  //iterazione da destra verso sinistra 
+				for(int l= K-1 ; l> k ; l--){  //iterazione da destra verso sinistra 
 
 					input->nn_id[i*K+l]=input->nn_id[i*K+l-1];
 					input->nn_dist[i*K+l]=input->nn_dist[i*K+l-1];
@@ -350,5 +350,21 @@ void spectral(params* input){
 *
 *	Libera eventuali strutture intermedie
 */
-void spectral_free(params* input){
+void spectral_free(params* input) {
+
+    free(input->nn_id);
+    free(input->nn_dist);
+
+    free(input->row_ptr);
+    free(input->col_idx);
+    free(input->val);
+
+    input->nn_id = NULL;
+    input->nn_dist = NULL;
+
+    input->row_ptr = NULL;
+    input->col_idx = NULL;
+    input->val = NULL;
+
+    input->nnz = 0;
 }
