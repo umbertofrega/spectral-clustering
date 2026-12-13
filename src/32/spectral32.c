@@ -1,370 +1,356 @@
-#include <stdlib.h>
-#include <stdio.h>
-#include <xmmintrin.h>
+#include "common.h"
 #include <math.h>
 #include <omp.h>
-#include "common.h"
-
-// Funzione di esempio scritta in assembly (spectral32.nasm)
-extern void prova(params* input);
+#include <stdio.h>
+#include <stdlib.h>
+#include <xmmintrin.h>
 
 /*
-*	knngraph
-*	========
-*
-*	Per ogni punto del dataset calcola i K vicini e le relative
-*	distanze al quadrato, memorizzandoli in input->nn_id e input->nn_dist.
-*	Le liste sono ordinate per distanza; a parita' vince l'indice minore.
-*/
-void knngraph(params* input){
-	int n= input->n; // punti
-	int dim= input->dim;    // dimensione 
-	int K = 8;      // numero vicini fissato
-	
-	for(int i=0; i<n ; i++){    // interiamo i punti
+ *	knngraph
+ *	========
+ *
+ *	Per ogni punto del dataset calcola i K vicini e le relative
+ *	distanze al quadrato, memorizzandoli in input->nn_id e input->nn_dist.
+ *	Le liste sono ordinate per distanza; a parita' vince l'indice minore.
+ */
+void knngraph(params *input) {
+  int n = input->n;     // punti
+  int dim = input->dim; // dimensione
+  int K = 8;            // numero vicini fissato
 
-		for( k=0; k<K; k++ ){
-			input->nn_id[i*K+k]=-1
-			input->nn_dist[i*K+k]= INFINITY;
+  for (int i = 0; i < n; i++) { // interiamo i punti
 
-		} // Inizializazzione k Vicini
+    for (k = 0; k < K; k++) {
+      input->nn_id[i * K + k] = -1 input->nn_dist[i * K + k] = INFINITY;
 
+    } // Inizializazzione k Vicini
 
-	for( int j=0; j<n; j++){ // iteriamo gli altri punti
+    for (int j = 0; j < n; j++) { // iteriamo gli altri punti
 
-		// Escludo il punto stesso
-            if (i == j)
-                continue;
+      // Escludo il punto stesso
+      if (i == j)
+        continue;
 
-		type dist= 0.0f; 
+      type dist = 0.0f;
 
+      for (int d = 0; d < dim; d++) {
 
-        for ( int d=0; d<dim ; d++){
+        type diff = input->dataset[i * dim + d] - input->dataset[j * dim + d];
 
-			type diff= input->dataset[i*dim + d]- input->dataset[j*dim+d];
+        dist += diff * diff;
 
-			dist+=diff*diff; 
+      } // distanza al quadrato
 
-		} // distanza al quadrato
+      dist = sqrt(dist);
 
-        dist = sqrt(dist);
+      for (k = 0; k < K; k++) {
 
-        for( k=0; k<K; k++){
+        if (dist < input->nn_dist[i * K + k] ||
+            dist == input->nn_dist[i * K + k] && j < input->nn_id[i * K + k]) {
 
-			if(dist < input->nn_dist[i*K+k] || dist == input->nn_dist[i*K+k] && j < input->nn_id[i*K+k]){ 
+          for (int l = K - 1; l > k;
+               l--) { // iterazione da destra verso sinistra
 
-				for(int l= K-1 ; l> k ; l--){  //iterazione da destra verso sinistra 
+            input->nn_id[i * K + l] = input->nn_id[i * K + l - 1];
+            input->nn_dist[i * K + l] = input->nn_dist[i * K + l - 1];
+          }
 
-					input->nn_id[i*K+l]=input->nn_id[i*K+l-1];
-					input->nn_dist[i*K+l]=input->nn_dist[i*K+l-1];
+          input->nn_id[i * K + k] = j;
+          input->nn_dist[i * K + k] = dist;
 
-				}
-
-				input->nn_id[i*K+k]=j;
-				input->nn_dist[i*K+k]=dist;
-
-				break;
-			}
-		}
-
-
-		}
-
-
-	}
+          break;
+        }
+      }
+    }
+  }
 }
 
 /*
-*	affinity
-*	========
-*
-*	A partire dalle liste dei K vicini costruisce il grafo simmetrico,
-*	le scale locali, la matrice di affinita' W, i gradi e la matrice
-*	normalizzata M, memorizzata in forma sparsa (input->row_ptr,
-*	input->col_idx, input->val, input->nnz).
-*/
-void affinity(params* input){
+ *	affinity
+ *	========
+ *
+ *	A partire dalle liste dei K vicini costruisce il grafo simmetrico,
+ *	le scale locali, la matrice di affinita' W, i gradi e la matrice
+ *	normalizzata M, memorizzata in forma sparsa (input->row_ptr,
+ *	input->col_idx, input->val, input->nnz).
+ */
+void affinity(params *input) {
 
-	int N = input->n;
-    int K = input->k;
+  int N = input->n;
+  int K = input->k;
 
+  type *sigma = malloc(N * sizeof(type));
+  type *degree = calloc(N, sizeof(type));
 
-    type* sigma = malloc(N * sizeof(type));
-    type* degree = calloc(N, sizeof(type));
+  type *W = calloc(N * N, sizeof(type));
 
-    type* W = calloc(N * N, sizeof(type));
+  //  Calcolo delle scale locali
+  for (int i = 0; i < N; i++) {
+    sigma[i] = input->nn_dist[i * K + (K - 1)];
+  }
 
-	 //  Calcolo delle scale locali
-    for (int i = 0; i < N; i++) {
-        sigma[i] = input->nn_dist[i * K + (K - 1)];
+  // calcolo Matrice Affintà
+  for (int i = 0; i < N; i++) {
+
+    for (int k = 0; k < K; k++) {
+
+      int j = input->nn_id[i * K + k];
+
+      if (j < 0 || j >= N || j == i)
+        continue;
+
+      type dist = input->nn_dist[i * K + k];
+
+      type numeratore = sigma[i] * sigma[j];
+
+      type denominatore = numeratore + (dist * dist);
+
+      type wij = numeratore / denominatore; // calcolo affinità
+
+      W[i * N + j] = wij; // il grafo deve essere simmetrico, deve essereci
+                          // collegamneto tra i->j e j->i
+      W[j * N + i] = wij;
+    }
+  }
+
+  // calcolo gradi -> somma degli elementi di ogni riga di W
+  for (int i = 0; i < N; i++) {
+    for (int j = 0; j < N; j++) {
+      degree[i] += W[i * N + j];
+    }
+  }
+
+  // Elementi non nulli nella matrice
+  int nnz = 0; // conta gli elementi non nulli per ogni riga
+  input->row_ptr =
+      malloc((N + 1) * sizeof(int)); // row_ptr -> salva il numero degli elemnti
+                                     // non nulli di ogni riga in una lista
+  for (int i = 0; i < N; i++) {
+
+    input->row_ptr[i] =
+        nnz; // contiene gli elementi non nulli compreso lo 0, prima iterazione
+
+    for (int j = 0; j < N; j++) {
+
+      if (W[i * N + j] != 0.0) {
+        nnz++;
+      }
+    }
+  }
+  input->row_ptr[N] = nnz;
+
+  // costruzione della matrice normalizzata
+  input->col_idx =
+      malloc(nnz * sizeof(int)); // col_idx-> è un array che contiene l'indice
+                                 // delle colonne degli elemnti salvati in Val
+  input->val = malloc(
+      nnz * sizeof(type)); // array che contiene gli elementi normalizzati
+
+  int pos = 0; // serve per scorrere gli array
+
+  for (int i = 0; i < N; i++) {
+
+    for (int j = 0; j < N; j++) {
+
+      if (W[i * N + j] != 0.0) {
+
+        input->val[pos] = W[i * N + j] / sqrt(degree[i] * degree[j]);
+
+        input->col_idx[pos] = j;
+        pos++;
+      }
+    }
+  }
+
+  input->nnz = nnz;
+
+  // Liberazione della memoria temporanea
+  free(sigma);
+  free(degree);
+  free(W);
+}
+
+void orthonormalize(type *Z, int N, int c) {
+
+  for (int j = 0; j < c; j++) {
+
+    // Rendo la colonna j ortogonale alle precedenti
+    for (int l = 0; l < j; l++) {
+
+      // r = z_l · z_j   Prodotto scalare
+      type r = 0.0;
+
+      for (int i = 0; i < N; i++) {
+        r += Z[i * c + l] * Z[i * c + j];
+      }
+
+      // z_j = z_j - r * z_l   sottraggo la sua proiezione
+      for (int i = 0; i < N; i++) {
+        Z[i * c + j] -= r * Z[i * c + l];
+      }
     }
 
+    // Calcolo della norma della colonna j
+    type norm = 0.0;
 
-    // calcolo Matrice Affintà
-	for(int i=0; i<N; i++){
+    for (int i = 0; i < N; i++) {
+      norm += Z[i * c + j] * Z[i * c + j];
+    }
 
-		for(int k=0; k<K; k++){
+    norm = sqrt(norm);
 
-        int j= input->nn_id[i*K+k];
-
-		if (j < 0 || j >= N || j == i)
-                continue;
-
-		type dist=input->nn_dist[i*K+k];
-
-		type numeratore= sigma[i] * sigma[j];
-
-		type denominatore = numeratore + (dist * dist);
-
-		type wij= numeratore/ denominatore;  // calcolo affinità
-
-		W[i*N+j]=wij;     // il grafo deve essere simmetrico, deve essereci collegamneto tra i->j e j->i
-		W[j*N+i]=wij;
-
-        
-		}
-
-	}
-
-	// calcolo gradi -> somma degli elementi di ogni riga di W
-	for(int i=0; i<N; i++){
-        for(int j=0; j<N; j++){
-		degree[i]+=W[i*N+j];
-	}
+    // Normalizzazione della colonna j
+    if (norm > 1e-12) {
+      for (int i = 0; i < N; i++) {
+        Z[i * c + j] /= norm;
+      }
+    }
+  }
 }
 
-// Elementi non nulli nella matrice 
-	int nnz=0; // conta gli elementi non nulli per ogni riga
- 	input->row_ptr = malloc((N + 1) * sizeof(int)); // row_ptr -> salva il numero degli elemnti non nulli di ogni riga in una lista
-	for(int i=0; i<N; i++){
-    
-		input->row_ptr[i]=nnz; // contiene gli elementi non nulli compreso lo 0, prima iterazione
+/*
+ *	eigenvectors
+ *	============
+ *
+ *	Calcola i c autovettori dominanti di M mediante iterazione
+ *	ortogonale (input->eig_iters iterazioni) e li memorizza in input->U
+ *	(N x c, row-major, gia' allocata dal chiamante).
+ */
+void eigenvectors(params *input) {
 
-		for(int j=0; j<N; j++){
+  int N = input->N;
+  int c = input->c;
+  int T = input->eig_iters;
 
-			if(W[i*N+j]!=0.0){
-				nnz++;
-		}
-	}
-}
-	input->row_ptr[N]=nnz;
+  type *U = input->U; // matrice bidimensionale, memorizzata in un array
+                      // monodimensionale
 
-// costruzione della matrice normalizzata
-input->col_idx = malloc(nnz * sizeof(int)); // col_idx-> è un array che contiene l'indice delle colonne degli elemnti salvati in Val
-input->val = malloc(nnz * sizeof(type)); // array che contiene gli elementi normalizzati
-
-int pos=0;  // serve per scorrere gli array
-
-for(int i=0; i<N; i++){
-  
-
-	for(int j=0; j<N; j++){
-
-		if(W[i*N+j]!=0.0){
-
-			input->val[pos]=W[i*N+j]/ sqrt (degree[i]*degree[j]);
-
-			input-> col_idx[pos]=j;
-			pos++;
-
-	}
-}
-
-	
-}
-
-input->nnz = nnz;
-
-// Liberazione della memoria temporanea
-    free(sigma);
-    free(degree);
-    free(W);
-
-}
-
-
-
-void orthonormalize(type* Z, int N, int c) {
-
+  // Inizializzazione deterministica di U
+  // U(i,j) = 1 se i % c == j, 0 altrimenti
+  for (int i = 0; i < N; i++) {
     for (int j = 0; j < c; j++) {
-
-        // Rendo la colonna j ortogonale alle precedenti
-        for (int l = 0; l < j; l++) {
-
-            // r = z_l · z_j   Prodotto scalare
-            type r = 0.0;
-
-            for (int i = 0; i < N; i++) {
-                r += Z[i*c+l] * Z[i*c+j];
-            }
-
-            // z_j = z_j - r * z_l   sottraggo la sua proiezione 
-            for (int i = 0; i < N; i++) {
-                Z[i*c+j] -= r * Z[i*c+l];
-            }
-        }
-
-        // Calcolo della norma della colonna j
-        type norm = 0.0;
-
-        for (int i = 0; i < N; i++) {
-            norm += Z[i*c+j] * Z[i*c+j];   
-        }
-
-        norm = sqrt(norm);
-
-        // Normalizzazione della colonna j
-        if (norm > 1e-12) {
-            for (int i = 0; i < N; i++) {
-                Z[i*c+j] /= norm;
-            }
-        }
+      U[i * c + j] = (i % c == j) ? 1.0 : 0.0;
     }
-}
+  }
 
-/*
-*	eigenvectors
-*	============
-*
-*	Calcola i c autovettori dominanti di M mediante iterazione
-*	ortogonale (input->eig_iters iterazioni) e li memorizza in input->U
-*	(N x c, row-major, gia' allocata dal chiamante).
-*/
-void eigenvectors(params* input) {
+  //  Ortonormalizzazione iniziale
+  orthonormalize(U, N, c);
 
-    int N = input->N;
-    int c = input->c;
-    int T = input->eig_iters;
+  // Matrice temporanea Z
+  type *Z = malloc(N * c * sizeof(type));
 
-    type* U = input->U; // matrice bidimensionale, memorizzata in un array monodimensionale 
+  // 3. Iterazione ortogonale
+  for (int t = 0; t < T; t++) {
 
-    // Inizializzazione deterministica di U
-    // U(i,j) = 1 se i % c == j, 0 altrimenti
+    // Z = 1/2 * (U + M*U)   per trovare i autovettori con gli autovalori piu
+    // grandi, M= matrice affinità
     for (int i = 0; i < N; i++) {
-        for (int j = 0; j < c; j++) {
-            U[i*c+j] = (i % c == j) ? 1.0 : 0.0;
+      for (int j = 0; j < c; j++) {
+
+        type sum = 0.0;
+
+        // Prodotto M*U utilizzando il formato CSR
+        for (int p = input->row_ptr[i]; p < input->row_ptr[i + 1]; p++) {
+
+          int col = input->col_idx[p];
+
+          sum += input->val[p] * U[col * c + j];
         }
+
+        Z[i * c + j] = 0.5 * (U[i * c + j] + sum);
+      }
     }
 
-    //  Ortonormalizzazione iniziale
-    orthonormalize(U, N, c);
+    //  Ortonormalizzazione di Z
+    orthonormalize(Z, N, c);
 
-    // Matrice temporanea Z
-    type* Z = malloc(N * c * sizeof(type));
+    //  Aggiornamento U = Z, ora U conterrà gli autovettori dominanti
+    for (int i = 0; i < N * c; i++) {
+      U[i] = Z[i];
+    }
+  }
 
-    // 3. Iterazione ortogonale
-    for (int t = 0; t < T; t++) {
+  free(Z);
+}
 
-        // Z = 1/2 * (U + M*U)   per trovare i autovettori con gli autovalori piu grandi, M= matrice affinità
-        for (int i = 0; i < N; i++) {
-            for (int j = 0; j < c; j++) {
+/*
+ *	normalize
+ *	=========
+ *
+ *	Normalizza ogni riga di input->U in modo che abbia norma unitaria,
+ *	ottenendo (in place) la matrice Y. Una riga nulla resta nulla.
+ */
+void normalize(params *input) {
 
-                type sum = 0.0;
+  int righe = input->N;
+  int cols = input->c;
 
-                // Prodotto M*U utilizzando il formato CSR
-                for (int p = input->row_ptr[i];
-                     p < input->row_ptr[i+1]; p++) {
+  type *U = input->U;
 
-                    int col = input->col_idx[p];
+  for (int i = 0; i < righe; i++) {
 
-                    sum += input->val[p] * U[col*c+j];
-                }
+    type norm = 0.0;
 
-                Z[i*c+j] = 0.5 * (U[i*c+j] + sum);
-            }
-        }
+    for (int j = 0; j < cols; j++) {
 
-        //  Ortonormalizzazione di Z
-        orthonormalize(Z, N, c);
-
-        //  Aggiornamento U = Z, ora U conterrà gli autovettori dominanti
-        for (int i = 0; i < N*c; i++) {
-            U[i] = Z[i];
-        }
+      norm +=
+          U[i * cols + j] *
+          U[i * cols + j]; // U creato secondo la row major, calcolo cosi ||ui||
     }
 
-    free(Z);
+    norm = sqrt(norm);
+
+    if (norm > 0.0) {
+
+      for (int j = 0; j < cols; j++) {
+
+        U[i * cols + j] /= norm;
+      }
+    }
+  }
 }
 
 /*
-*	normalize
-*	=========
-*
-*	Normalizza ogni riga di input->U in modo che abbia norma unitaria,
-*	ottenendo (in place) la matrice Y. Una riga nulla resta nulla.
-*/
-void normalize(params* input){
-
-    int righe= input->N;
-    int cols= input->c;
-
-    type* U = input->U;
-
-    for(int i=0; i<righe; i++){
-
-        type norm=0.0;
-
-        for(int j=0; j<cols; j++){
-
-            norm+= U[i*cols+j] * U[i*cols+j];  // U creato secondo la row major, calcolo cosi ||ui||
-        }
-
-        norm=sqrt(norm);
-    
-
-	    if(norm > 0.0){
-        
-            for(int j=0; j<cols; j++){
-
-                U[i*cols+j]/=norm;  
-            }
-        }
-     }
+ *	spectral
+ *	========
+ *
+ *	Calcola la matrice Y, ossia la matrice U dei c autovettori dominanti
+ *	della matrice di affinita' normalizzata del grafo dei K vicini,
+ *	con le righe normalizzate a norma unitaria.
+ *	Il clustering delle righe di Y (k-means) e' eseguito in Python.
+ *
+ *	input->U deve essere allocata dal chiamante (N x c elementi);
+ *	al termine contiene Y.
+ *	Le strutture intermedie allocate qui vanno liberate con spectral_free.
+ */
+void spectral(params *input) {
+  knngraph(input);
+  affinity(input);
+  eigenvectors(input);
+  normalize(input);
 }
 
 /*
-*	spectral
-*	========
-*
-*	Calcola la matrice Y, ossia la matrice U dei c autovettori dominanti
-*	della matrice di affinita' normalizzata del grafo dei K vicini,
-*	con le righe normalizzate a norma unitaria.
-*	Il clustering delle righe di Y (k-means) e' eseguito in Python.
-*
-*	input->U deve essere allocata dal chiamante (N x c elementi);
-*	al termine contiene Y.
-*	Le strutture intermedie allocate qui vanno liberate con spectral_free.
-*/
-void spectral(params* input){
-	knngraph(input);
-	affinity(input);
-	eigenvectors(input);
-	normalize(input);
-	// Esempio di chiamata a una funzione assembly: da rimuovere
-	prova(input);
-}
+ *	spectral_free
+ *	=============
+ *
+ *	Libera eventuali strutture intermedie
+ */
+void spectral_free(params *input) {
 
-/*
-*	spectral_free
-*	=============
-*
-*	Libera eventuali strutture intermedie
-*/
-void spectral_free(params* input) {
+  free(input->nn_id);
+  free(input->nn_dist);
 
-    free(input->nn_id);
-    free(input->nn_dist);
+  free(input->row_ptr);
+  free(input->col_idx);
+  free(input->val);
 
-    free(input->row_ptr);
-    free(input->col_idx);
-    free(input->val);
+  input->nn_id = NULL;
+  input->nn_dist = NULL;
 
-    input->nn_id = NULL;
-    input->nn_dist = NULL;
+  input->row_ptr = NULL;
+  input->col_idx = NULL;
+  input->val = NULL;
 
-    input->row_ptr = NULL;
-    input->col_idx = NULL;
-    input->val = NULL;
-
-    input->nnz = 0;
+  input->nnz = 0;
 }
