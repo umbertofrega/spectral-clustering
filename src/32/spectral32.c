@@ -14,17 +14,25 @@
  *	Le liste sono ordinate per distanza; a parita' vince l'indice minore.
  */
 void knngraph(params *input) {
-  int n = input->n;     // punti
-  int dim = input->dim; // dimensione
-  int K = 8;            // numero vicini fissato
+  int n = input->n;          // punti
+  int dim = input->dim;      // dimensione
+  const int K = K_NEIGHBORS; // numero vicini fissato 8
+
+  const type *dataset = input->dataset;
+  int *nn_id = input->nn_id;
+  type *nn_dist = input->nn_dist;
 
   for (int i = 0; i < n; i++) { // interiamo i punti
+    int *row_id = &nn_id[i * K];
+    type *row_dist = &nn_dist[i * K];
 
-    for (k = 0; k < K; k++) {
-      input->nn_id[i * K + k] = -1 input->nn_dist[i * K + k] = INFINITY;
+    for (int k = 0; k < K; k++) { // Inizializazzione k Vicini
+      row_id[k] = -1;
+      row_dist[k] = INFINITY;
+    }
 
-    } // Inizializazzione k Vicini
-
+    // accedo a dataset il minor numero di volte possibile
+    const type *point_i = &dataset[i * dim];
     for (int j = 0; j < n; j++) { // iteriamo gli altri punti
 
       // Escludo il punto stesso
@@ -33,33 +41,40 @@ void knngraph(params *input) {
 
       type dist = 0.0f;
 
+      // nuovamente, accedo a dataset il minor numero di volte possibile
+      const type *point_j = &dataset[j * dim];
       for (int d = 0; d < dim; d++) {
 
-        type diff = input->dataset[i * dim + d] - input->dataset[j * dim + d];
+        type diff = point_i[d] - point_j[d];
 
         dist += diff * diff;
+      }
 
-      } // distanza al quadrato
+      for (int k = 0; k < K; k++) {
 
-      dist = sqrt(dist);
-
-      for (k = 0; k < K; k++) {
-
-        if (dist < input->nn_dist[i * K + k] ||
-            dist == input->nn_dist[i * K + k] && j < input->nn_id[i * K + k]) {
+        if (dist < row_dist[k] || (dist == row_dist[k] && j < row_id[k])) {
 
           for (int l = K - 1; l > k;
                l--) { // iterazione da destra verso sinistra
 
-            input->nn_id[i * K + l] = input->nn_id[i * K + l - 1];
-            input->nn_dist[i * K + l] = input->nn_dist[i * K + l - 1];
+            row_id[l] = row_id[l - 1];
+            row_dist[l] = row_dist[l - 1];
           }
 
-          input->nn_id[i * K + k] = j;
-          input->nn_dist[i * K + k] = dist;
+          row_id[k] = j;
+          row_dist[k] = dist;
 
           break;
         }
+      }
+    }
+
+    // calcolo la radice quadrata alla fine perché è un'operazione molto
+    // onerosa per la cpu e conviene farla il meno possibile
+    for (int k = 0; k < K; k++) {
+      if (row_id[k] != -1) {
+        // meglio usare la versione per float della radice
+        row_dist[k] = sqrtf(row_dist[k]);
       }
     }
   }
