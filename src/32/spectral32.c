@@ -81,87 +81,164 @@ void knngraph(params *input) {
  */
 void affinity(params *input) {
   const int n = input->N;
+  const int K = K_NEIGHBORS;
   const int *nn_id = input->nn_id;
   const type *nn_dist = input->nn_dist;
-  const int K = K_NEIGHBORS;
 
-  type *sigma = malloc(n * sizeof(type));
-  type *degree = calloc(n, sizeof(type));
-  type *W = calloc((size_t)n * n, sizeof(type));
-
-  // Calcolo delle scale locali
+  /*
+   * Calcolo delle scale locali, per ogni punto i, sigma[i] è la distanza euclidea dal suo K-esimo vicino.
+   * Poiché nn_dist memorizza le distanze al quadrato, applichiamo sqrtf().
+   */
+  type *sigma = malloc(n * sizeof(type)); //elenco di distanze con il più lontano di 8 vicini
   for (int i = 0; i < n; i++) {
-    sigma[i] = nn_dist[i * K + (K - 1)];
+    sigma[i] = sqrtf(nn_dist[i * K + (K - 1)]);
   }
 
-  // Calcolo matrice di affinità W (simmetrica)
+  /*
+   * Raccolta degli archi diretti e simmetrici (formato COO con 3 array), per ogni coppia (i, j) 
+   * calcolata nel K-NN ci calcoliamo il peso w_ij e
+   * inseriamo sia l'arco (i -> j) che l'arco inverso (j -> i) per rendere il
+   * grafo non orientato. Nel frattempo contiamo gli archi per riga.
+   */
+  int max_edges = 2 * n * K;
+  int *row_counts = calloc(n, sizeof(int));
+  int *edge_u = malloc(max_edges * sizeof(int));
+  int *edge_v = malloc(max_edges * sizeof(int));
+  type *edge_w = malloc(max_edges * sizeof(type));
+  int e_count = 0;
+
   for (int i = 0; i < n; i++) {
     const int *row_id = &nn_id[i * K];
     const type *row_dist = &nn_dist[i * K];
 
     for (int k = 0; k < K; k++) {
       int j = row_id[k];
-
       if (j < 0 || j >= n || j == i)
         continue;
 
       type dist_sq = row_dist[k];
       type num = sigma[i] * sigma[j];
-      type den = num + dist_sq; // Nota: dist_sq è già al quadrato!
-      type wij = num / den;
+      type wij = num / (num + dist_sq);
 
-      W[i * n + j] = wij;
-      W[j * n + i] = wij;
+      // Arco diretto (i -> j)
+      edge_u[e_count] = i;
+      edge_v[e_count] = j;
+      edge_w[e_count] = wij;
+      e_count++;
+      row_counts[i]++;
+
+      // Arco simmetrico (j -> i)
+      edge_u[e_count] = j;
+      edge_v[e_count] = i;
+      edge_w[e_count] = wij;
+      e_count++;
+      row_counts[j]++;
     }
   }
+  free(sigma);
 
-  // Calcolo gradi (somma di ogni riga di W)
+  /*
+   * Raggruppamento degli archi per riga tramite Counting Sort
+   * Calcoliamo le posizioni di inizio di ciascuna riga (bucket_start) come somma
+   * prefissa di row_counts, poi spostiamo gli archi in sorted_v e sorted_w in
+   * modo che tutti i vicini dello stesso nodo siano contigui in memoria.
+   */
+  int *bucket_start = malloc((n + 1) * sizeof(int));
+  bucket_start[0] = 0;
   for (int i = 0; i < n; i++) {
-    for (int j = 0; j < n; j++) {
-      degree[i] += W[i * n + j];
-    }
+    bucket_start[i + 1] = bucket_start[i] + row_counts[i];
   }
 
-  // Conteggio elementi non nulli e costruzione di row_ptr
-  int nnz = 0;
-  int *row_ptr = malloc((n + 1) * sizeof(int));
+  int *cursor = malloc(n * sizeof(int));
+  for (int i = 0; i < n; i++) {
+    cursor[i] = bucket_start[i];
+  }
 
+  int *sorted_v = malloc(e_count * sizeof(int));
+  type *sorted_w = malloc(e_count * sizeof(type));
+
+  for (int e = 0; e < e_count; e++) {
+    int u = edge_u[e];
+    int pos = cursor[u]++;
+    sorted_v[pos] = edge_v[e];
+    sorted_w[pos] = edge_w[e];
+  }
+
+  free(edge_u);
+  free(edge_v);
+  free(edge_w);
+  free(cursor);
+  free(row_counts);
+
+  /*
+   * Calcolo dei gradi e costruzione CSR
+   * Un arco (i -> j) può comparire due volte nello stesso bucket se j era nei
+   * vicini di i e viceversa. L'array marker memorizza l'ultima riga in cui un
+   * vicino v è stato inserito: se marker[v] != i, l'arco è nuovo e lo salviamo
+   * nella matrice CSR accumulando il peso nel grado del nodo i (Eq. 5).
+   */
+  int *row_ptr = malloc((n + 1) * sizeof(int));
+  int *col_idx = malloc(e_count * sizeof(int));
+  type *val = malloc(e_count * sizeof(type));
+  type *degree = calloc(n, sizeof(type));
+
+  int *marker = malloc(n * sizeof(int));
+  for (int i = 0; i < n; i++) {
+    marker[i] = -1;
+  }
+
+  int nnz = 0;
   for (int i = 0; i < n; i++) {
     row_ptr[i] = nnz;
-    for (int j = 0; j < n; j++) {
-      if (W[i * n + j] != 0.0f) {
+    int start = bucket_start[i];
+    int end = bucket_start[i + 1];
+
+    for (int p = start; p < end; p++) {
+      int v = sorted_v[p];
+      if (marker[v] != i) {
+        marker[v] = i;
+        type w = sorted_w[p];
+
+        col_idx[nnz] = v;
+        val[nnz] = w;
+        degree[i] += w;
         nnz++;
       }
     }
   }
   row_ptr[n] = nnz;
 
-  // Costruzione della matrice normalizzata M in formato CSR
-  int *col_idx = malloc(nnz * sizeof(int));
-  type *val = malloc(nnz * sizeof(type));
+  free(marker);
+  free(bucket_start);
+  free(sorted_v);
+  free(sorted_w);
 
-  int pos = 0;
+  /*
+   * 5. Normalizzazione della matrice di affinità.
+   * Precalcoliamo 1 / sqrt(degree[i]) una volta per nodo per sostituire
+   * radice quadrata e divisione con semplici moltiplicazioni nel ciclo CSR.
+   */
+  type *inv_sqrt_deg = malloc(n * sizeof(type));
   for (int i = 0; i < n; i++) {
-    for (int j = 0; j < n; j++) {
-      type wij = W[i * n + j];
-      if (wij != 0.0f) {
-        val[pos] = wij / sqrtf(degree[i] * degree[j]);
-        col_idx[pos] = j;
-        pos++;
-      }
+    inv_sqrt_deg[i] = 1.0f / sqrtf(degree[i]);
+  }
+  free(degree);
+
+  for (int i = 0; i < n; i++) {
+    type scale_i = inv_sqrt_deg[i];
+    for (int p = row_ptr[i]; p < row_ptr[i + 1]; p++) {
+      val[p] *= scale_i * inv_sqrt_deg[col_idx[p]];
     }
   }
+  free(inv_sqrt_deg);
 
-  // Scrivo in input
+  
+  
+  //Salvataggio dei risultati nella struct params
   input->row_ptr = row_ptr;
   input->col_idx = col_idx;
   input->val = val;
   input->nnz = nnz;
-
-  // Liberazione della memoria temporanea
-  free(sigma);
-  free(degree);
-  free(W);
 }
 
 void orthonormalize(type *Z, int N, int c) {
