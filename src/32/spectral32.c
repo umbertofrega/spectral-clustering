@@ -14,11 +14,11 @@
  *	Le liste sono ordinate per distanza; a parita' vince l'indice minore.
  */
 void knngraph(params *input) {
-  int n = input->n;          // punti
-  int dim = input->dim;      // dimensione
+  int n = input->N;          // punti
+  int dim = input->D;        // dimensione
   const int K = K_NEIGHBORS; // numero vicini fissato 8
 
-  const type *dataset = input->dataset;
+  const type *dataset = input->DS;
   int *nn_id = input->nn_id;
   type *nn_dist = input->nn_dist;
 
@@ -66,15 +66,6 @@ void knngraph(params *input) {
 
           break;
         }
-      }
-    }
-
-    // calcolo la radice quadrata alla fine perché è un'operazione molto
-    // onerosa per la cpu e conviene farla il meno possibile
-    for (int k = 0; k < K; k++) {
-      if (row_id[k] != -1) {
-        // meglio usare la versione per float della radice
-        row_dist[k] = sqrtf(row_dist[k]);
       }
     }
   }
