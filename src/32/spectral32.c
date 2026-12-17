@@ -56,7 +56,6 @@ void knngraph(params *input) {
 
           for (int l = K - 1; l > k;
                l--) { // iterazione da destra verso sinistra
-
             row_id[l] = row_id[l - 1];
             row_dist[l] = row_dist[l - 1];
           }
@@ -330,6 +329,10 @@ void normalize(params *input) {
  *	Le strutture intermedie allocate qui vanno liberate con spectral_free.
  */
 void spectral(params *input) {
+  const int n = input->N;
+  input->nn_id = malloc(n * K_NEIGHBORS * sizeof(int));
+  input->nn_dist = malloc(n * K_NEIGHBORS * sizeof(type));
+
   knngraph(input);
   affinity(input);
   eigenvectors(input);

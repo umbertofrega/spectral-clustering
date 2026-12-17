@@ -1,6 +1,5 @@
 #ifndef SPECTRAL_COMMON
 #define SPECTRAL_COMMON
-#define K_NEIGHBORS 8
 
 #define type float
 #define align 16
