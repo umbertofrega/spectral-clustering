@@ -291,7 +291,7 @@ void eigenvectors(params *input) {
   int c = input->c;
   int T = input->eig_iters;
 
-  type *U = input->U; // matrice bidimensionale, memorizzata in un array
+  type *U = input->Y; // matrice bidimensionale, memorizzata in un array
                       // monodimensionale
 
   // Inizializzazione deterministica di U
@@ -354,7 +354,7 @@ void normalize(params *input) {
   int righe = input->N;
   int cols = input->c;
 
-  type *U = input->U;
+  type *U = input->Y;
 
   for (int i = 0; i < righe; i++) {
 
