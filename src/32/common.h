@@ -14,14 +14,22 @@ typedef struct {
   // ---------------- Ingresso ----------------
   MATRIX DS; // dataset (N x D)
   // ---------------- Uscita ----------------
-  MATRIX Y; // i c autovettori dominanti (N x c, row-major);
-            // al termine le righe sono normalizzate (matrice Y)
+  MATRIX Y; // i c autovettori dominanti (N x c, row-major)
   // ---------------- Parametri e dimensioni ----------------
   int N;         // numero di righe del dataset
   int D;         // numero di colonne/feature del dataset
   int c;         // numero di cluster (= numero di autovettori)
   int eig_iters; // numero di iterazioni T per il calcolo degli autovettori
   int silent;    // modalita' silenziosa
+
+  // ---------------- Strutture intermedie ----------------
+  int *nn_id;    // indici dei K vicini (N x K)
+  type *nn_dist; // distanze al quadrato dei K vicini (N x K)
+
+  int *row_ptr; // CSR row_ptr (N + 1)
+  int *col_idx; // CSR col_idx (nnz)
+  type *val;    // CSR val (nnz)
+  int nnz;      // numero di elementi non nulli
 } params;
 
 #endif
