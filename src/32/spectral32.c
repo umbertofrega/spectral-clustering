@@ -80,93 +80,82 @@ void knngraph(params *input) {
  *	input->col_idx, input->val, input->nnz).
  */
 void affinity(params *input) {
+  const int n = input->N;
+  const int *nn_id = input->nn_id;
+  const type *nn_dist = input->nn_dist;
+  const int K = K_NEIGHBORS;
 
-  int N = input->n;
-  int K = input->k;
+  type *sigma = malloc(n * sizeof(type));
+  type *degree = calloc(n, sizeof(type));
+  type *W = calloc((size_t)n * n, sizeof(type));
 
-  type *sigma = malloc(N * sizeof(type));
-  type *degree = calloc(N, sizeof(type));
-
-  type *W = calloc(N * N, sizeof(type));
-
-  //  Calcolo delle scale locali
-  for (int i = 0; i < N; i++) {
-    sigma[i] = input->nn_dist[i * K + (K - 1)];
+  // Calcolo delle scale locali
+  for (int i = 0; i < n; i++) {
+    sigma[i] = nn_dist[i * K + (K - 1)];
   }
 
-  // calcolo Matrice Affintà
-  for (int i = 0; i < N; i++) {
+  // Calcolo matrice di affinità W (simmetrica)
+  for (int i = 0; i < n; i++) {
+    const int *row_id = &nn_id[i * K];
+    const type *row_dist = &nn_dist[i * K];
 
     for (int k = 0; k < K; k++) {
+      int j = row_id[k];
 
-      int j = input->nn_id[i * K + k];
-
-      if (j < 0 || j >= N || j == i)
+      if (j < 0 || j >= n || j == i)
         continue;
 
-      type dist = input->nn_dist[i * K + k];
+      type dist_sq = row_dist[k];
+      type num = sigma[i] * sigma[j];
+      type den = num + dist_sq; // Nota: dist_sq è già al quadrato!
+      type wij = num / den;
 
-      type numeratore = sigma[i] * sigma[j];
-
-      type denominatore = numeratore + (dist * dist);
-
-      type wij = numeratore / denominatore; // calcolo affinità
-
-      W[i * N + j] = wij; // il grafo deve essere simmetrico, deve essereci
-                          // collegamneto tra i->j e j->i
-      W[j * N + i] = wij;
+      W[i * n + j] = wij;
+      W[j * n + i] = wij;
     }
   }
 
-  // calcolo gradi -> somma degli elementi di ogni riga di W
-  for (int i = 0; i < N; i++) {
-    for (int j = 0; j < N; j++) {
-      degree[i] += W[i * N + j];
+  // Calcolo gradi (somma di ogni riga di W)
+  for (int i = 0; i < n; i++) {
+    for (int j = 0; j < n; j++) {
+      degree[i] += W[i * n + j];
     }
   }
 
-  // Elementi non nulli nella matrice
-  int nnz = 0; // conta gli elementi non nulli per ogni riga
-  input->row_ptr =
-      malloc((N + 1) * sizeof(int)); // row_ptr -> salva il numero degli elemnti
-                                     // non nulli di ogni riga in una lista
-  for (int i = 0; i < N; i++) {
+  // Conteggio elementi non nulli e costruzione di row_ptr
+  int nnz = 0;
+  int *row_ptr = malloc((n + 1) * sizeof(int));
 
-    input->row_ptr[i] =
-        nnz; // contiene gli elementi non nulli compreso lo 0, prima iterazione
-
-    for (int j = 0; j < N; j++) {
-
-      if (W[i * N + j] != 0.0) {
+  for (int i = 0; i < n; i++) {
+    row_ptr[i] = nnz;
+    for (int j = 0; j < n; j++) {
+      if (W[i * n + j] != 0.0f) {
         nnz++;
       }
     }
   }
-  input->row_ptr[N] = nnz;
+  row_ptr[n] = nnz;
 
-  // costruzione della matrice normalizzata
-  input->col_idx =
-      malloc(nnz * sizeof(int)); // col_idx-> è un array che contiene l'indice
-                                 // delle colonne degli elemnti salvati in Val
-  input->val = malloc(
-      nnz * sizeof(type)); // array che contiene gli elementi normalizzati
+  // Costruzione della matrice normalizzata M in formato CSR
+  int *col_idx = malloc(nnz * sizeof(int));
+  type *val = malloc(nnz * sizeof(type));
 
-  int pos = 0; // serve per scorrere gli array
-
-  for (int i = 0; i < N; i++) {
-
-    for (int j = 0; j < N; j++) {
-
-      if (W[i * N + j] != 0.0) {
-
-        input->val[pos] = W[i * N + j] / sqrt(degree[i] * degree[j]);
-
-        input->col_idx[pos] = j;
+  int pos = 0;
+  for (int i = 0; i < n; i++) {
+    for (int j = 0; j < n; j++) {
+      type wij = W[i * n + j];
+      if (wij != 0.0f) {
+        val[pos] = wij / sqrtf(degree[i] * degree[j]);
+        col_idx[pos] = j;
         pos++;
       }
     }
   }
 
+  // Scrivo in input
+  input->row_ptr = row_ptr;
+  input->col_idx = col_idx;
+  input->val = val;
   input->nnz = nnz;
 
   // Liberazione della memoria temporanea
@@ -176,9 +165,7 @@ void affinity(params *input) {
 }
 
 void orthonormalize(type *Z, int N, int c) {
-
   for (int j = 0; j < c; j++) {
-
     // Rendo la colonna j ortogonale alle precedenti
     for (int l = 0; l < j; l++) {
 
