@@ -9,7 +9,7 @@
 #define VECTOR type *
 
 // Numero di vicini del grafo K-NN: costante del problema
-#define K 8
+#define K_NEIGHBORS 8
 
 typedef struct {
   // ---------------- Ingresso ----------------
